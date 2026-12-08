@@ -10,6 +10,7 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Version](https://img.shields.io/badge/Version-1.5.5.1-green.svg)
 [![CI](https://github.com/ikelaiah/duckdb-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/duckdb-fp/actions/workflows/ci.yml)
+[![Part of FP Toolkit](https://img.shields.io/badge/part%20of-FP%20Toolkit-1D3EC2.svg)](https://ikelaiah.github.io/fp-toolkit/)
 
 
 A simple interface to work with DuckDB in FreePascal applications, featuring a DataFrame-like structure for handling query results similar to R or Python pandas.
