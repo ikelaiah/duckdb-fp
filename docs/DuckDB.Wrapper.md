@@ -89,6 +89,21 @@ function QueryValue(const ASQL: string): Variant;
 
 ### Transaction Management
 
+With DuckDB 2.0.1 defaults, even a missing table or a syntax error aborts the current explicit transaction. Roll back before reusing that connection. `WriteToTable` manages its own insert transaction and rolls back the batch if an insert fails. Its table creation runs before the insert transaction.
+
+```pascal
+DB.BeginTransaction;
+try
+  DB.ExecuteSQL('INSERT INTO items VALUES (1)');
+  DB.Commit;
+except
+  DB.Rollback;
+  raise;
+end;
+```
+
+Use `DuckDB.Wrapper.EDuckDBError` for SQL failures and `DuckDB.DataFrame.EDuckDBError` for frame errors when both units are in scope.
+
 ```pascal
 procedure BeginTransaction;
 ```
