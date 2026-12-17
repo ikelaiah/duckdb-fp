@@ -22,6 +22,17 @@ TSampleDataset = (
 
 ### Class Methods
 
+#### GetSampleDataPath
+
+```pascal
+class function GetSampleDataPath: string; static;
+```
+
+Returns the path to `sample_data` beside the executable. When running a project
+from `examples/<project>/`, the method falls back to the repository's
+`sample_data` folder. Append `PathDelim` and the dataset filename to use it
+with `TDuckFrame.CreateFromCSV` or `TDuckDBConnection.ReadCSV`.
+
 #### LoadData
 ```pascal
 class function LoadData(Dataset: TSampleDataset): TDuckFrame;

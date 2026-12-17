@@ -6,16 +6,16 @@
 
 ![FreePascal](https://img.shields.io/badge/FreePascal-3.2.2+-blue.svg)
 ![Lazarus](https://img.shields.io/badge/Lazarus-4.0+-green.svg)
-![DuckDB](https://img.shields.io/badge/DuckDB-1.5.5-orange.svg)
+![DuckDB](https://img.shields.io/badge/DuckDB-2.0.1-orange.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Version](https://img.shields.io/badge/Version-1.5.5.1-green.svg)
+![Version](https://img.shields.io/badge/Version-2.0.1-green.svg)
 [![CI](https://github.com/ikelaiah/duckdb-fp/actions/workflows/ci.yml/badge.svg)](https://github.com/ikelaiah/duckdb-fp/actions/workflows/ci.yml)
 [![Part of FP Toolkit](https://img.shields.io/badge/part%20of-FP%20Toolkit-1D3EC2.svg)](https://ikelaiah.github.io/fp-toolkit/)
 
 
 A simple interface to work with DuckDB in FreePascal applications, featuring a DataFrame-like structure for handling query results similar to R or Python pandas.
 
-> **Versioning:** duckdb-fp releases track the DuckDB version they bundle — release `1.5.5` bundles DuckDB `v1.5.5`. Wrapper-only fix releases add a fourth digit (for example `1.5.5.1`).
+> **Versioning** — duckdb-fp 2.0.1 bundles DuckDB v2.0.1 LTS. Wrapper-only fixes add a fourth digit.
 
 <p align="center">
   <img src="docs/images/duckdb-fp-quickstart.svg" alt="Quickstart: load a CSV into a TDuckFrame, print it, and report the row count" width="820">
@@ -48,11 +48,9 @@ A simple interface to work with DuckDB in FreePascal applications, featuring a D
 
 ## ✅ Project Status
 
-duckdb-fp is **stable and maintained**. Releases track the DuckDB version they bundle, so `1.5.5` is built and tested against DuckDB `v1.5.5`.
-
-- Complete DuckDB 1.5.5 C API bindings (546 functions / 108 types)
-- Test suite: **59 tests, 13 intentional exception tests, 0 failures**
-- CI builds the package and test suite, runs the tests, and compiles all examples on every push and pull request
+- Bindings for all 548 functions in DuckDB 2.0.1's `duckdb.h`, including deprecated accessors
+- **65 tests, 0 errors, 0 failures**
+- CI builds the package, runs the tests and exercises all 13 examples on pushes to main and pull requests
 - Verified with FreePascal 3.2.2 and Lazarus 4.8 on Windows x64
 
 If you run into a problem, please [open an issue](https://github.com/ikelaiah/duckdb-fp/issues) — bug reports and contributions are welcome.
@@ -66,7 +64,13 @@ This guide will help you get started with the DuckDB FreePascal wrapper, coverin
 
 - FreePascal 3.2.2 or later
 - Lazarus 4.0+ (to run examples and tests; developed and tested with 4.8)
-- DuckDB DLL v1.5.5 or later
+- DuckDB v2.0.1 (Windows x64 DLL included)
+
+### Upgrading from DuckDB 1.x
+
+Rebuild your project and replace any old DLL beside the executable. Back up your database before switching. Existing 1.x files retain their storage version when written by 2.0.1. **New databases use a format that 1.x cannot read by default.** If older clients still need access, create the file with an explicit storage version, for example `ATTACH 'shared.db' AS shared (STORAGE_VERSION 'v1.5.5')`.
+
+For rollback, restore the previous executable and library together. Use a compatible copy or a backup for databases created with 2.0 defaults. See the [DuckDB migration guide](https://duckdb.org/docs/2.0/operations_manual/migration) for storage and SQL changes, including transaction errors and untyped `NULL` columns.
 
 ### 🔧Installation
 
@@ -76,7 +80,7 @@ This guide will help you get started with the DuckDB FreePascal wrapper, coverin
    - `src/DuckDB.SampleData.pas` (optional, for sample datasets)
    - `src/libduckdb.pas`
 
-2. Ensure the DuckDB library (DLL/SO) is in your application's path
+2. On Windows x64, copy `dll/duckdb.dll` beside your executable. Other platforms require a matching DuckDB 2.0.1 shared library.
 
 3. Add the required units to your project:
 ```pascal
@@ -266,7 +270,9 @@ Always use try-finally blocks and handle exceptions:
 try
   // Your DuckDB operations here
 except
-  on E: EDuckDBError do
+  on E: DuckDB.DataFrame.EDuckDBError do
+    WriteLn('DataFrame error: ', E.Message);
+  on E: DuckDB.Wrapper.EDuckDBError do
     WriteLn('DuckDB Error: ', E.Message);
   on E: Exception do
     WriteLn('Error: ', E.Message);

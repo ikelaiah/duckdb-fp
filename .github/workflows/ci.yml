@@ -27,6 +27,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Verify DuckDB libraries and bindings
+        shell: pwsh
+        run: .\scripts\verify-duckdb.ps1
+
       - name: Install Lazarus and FPC
         uses: gcarreno/setup-lazarus@3ee9d77e0c771b37c1069f218cb68bd5ce7c30fe # v3.4.1
         with:
@@ -48,24 +52,47 @@ jobs:
         shell: pwsh
         run: |
           $output = & .\tests\DuckDB.FP.Tests.exe -a --format=plain 2>&1 | Out-String
+          $runnerExit = $LASTEXITCODE
           $output
 
-          if ($output -notmatch '(?m)^Number of run tests:\s+59\s*$') {
-            throw 'Could not find the expected "Number of run tests: 59" summary.'
+          if ($output -notmatch '(?m)^Number of run tests:\s+65\s*$') {
+            throw 'Expected all 65 tests to run.'
           }
           if ($output -notmatch '(?m)^Number of failures:\s+0\s*$') {
             throw 'Test failures detected.'
           }
-          if ($output -notmatch '(?m)^Number of errors:\s+13\s*$') {
-            throw 'Expected 13 intentional exception tests.'
+          if ($output -notmatch '(?m)^Number of errors:\s+0\s*$') {
+            throw 'Test errors detected.'
           }
-
-          Write-Host 'All tests passed (59 run, 13 expected exceptions, 0 failures).'
-          exit 0
+          if ($runnerExit -ne 0) {
+            throw "Test runner exited with code $runnerExit."
+          }
 
       - name: Build all examples
         shell: pwsh
         run: .\scripts\build-examples.ps1 -Clean
+
+      - name: Run examples from a copy of the artifact
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'duckdb-fp-examples'
+          Copy-Item example-bin $dir -Recurse
+          Set-Location $dir
+          $programs = @(Get-ChildItem -Filter '*.exe' -File)
+          if ($programs.Count -ne 13) { throw 'Expected 13 example executables.' }
+          foreach ($program in $programs) {
+            Write-Host "Running $($program.Name)"
+            $output = '' | & $program.FullName 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or !$output.Trim() -or
+                $output -match '(?im)^(?:.*\berror\b|E\w+:|An unhandled exception)') {
+              throw "$($program.Name) failed: $output"
+            }
+            if ($program.BaseName -in 'Demo01','Demo02' -and
+                $output -notmatch '(?m)^DuckDB Version: v2\.0\.1\s*$') {
+              throw "Unexpected library version in $($program.Name)"
+            }
+          }
 
       - name: Upload example binaries
         uses: actions/upload-artifact@v7

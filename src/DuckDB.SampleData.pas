@@ -24,8 +24,8 @@ type
   private
     class var FConnection: TDuckDBConnection;
     class function GetConnection: TDuckDBConnection; static;
-    class function GetSampleDataPath: string; static;
   public
+    class function GetSampleDataPath: string; static;
     class function LoadData(Dataset: TSampleDataset): TDuckFrame;
     class function GetDataInfo(Dataset: TSampleDataset): string;
     class destructor Destroy;
@@ -44,16 +44,11 @@ class function TDuckDBSampleData.GetSampleDataPath: string;
 var
   BasePath: string;
 begin
-  // Start from executable path
-  BasePath := ExtractFilePath(ParamStr(0));
-  
-  // If we're in examples/LoadSampleData, go up two levels
-  if Pos('examples', LowerCase(BasePath)) > 0 then
-    Result := IncludeTrailingPathDelimiter(ExtractFilePath(ExcludeTrailingPathDelimiter(
-      ExtractFilePath(ExcludeTrailingPathDelimiter(BasePath))))) + 'sample_data'
-  else
-    // Otherwise assume we're in the project root
-    Result := IncludeTrailingPathDelimiter(BasePath) + 'sample_data';
+  BasePath := ExtractFilePath(ExpandFileName(ParamStr(0)));
+  Result := BasePath + 'sample_data';
+  // Lazarus puts the executable under examples/<project>/ in a source checkout.
+  if not DirectoryExists(Result) then
+    Result := ExpandFileName(BasePath + '..' + PathDelim + '..' + PathDelim + 'sample_data');
 end;
 
 class function TDuckDBSampleData.LoadData(Dataset: TSampleDataset): TDuckFrame;

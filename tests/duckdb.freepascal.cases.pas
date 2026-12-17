@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testutils, testregistry, DuckDB.DataFrame,
-  Variants, DuckDB.Wrapper, DateUtils, libduckdb;
+  Variants, DuckDB.Wrapper, DateUtils, Math, libduckdb;
 
 type
   { TDuckDBDataFrameTest }
@@ -33,6 +33,12 @@ type
   published
     // Library Tests
     procedure TestDuckDBLibraryVersion;
+    procedure TestTimestampTZNSBinding;
+    procedure TestTransactionRecovery;
+    procedure TestWriteToTableRollback;
+    procedure TestQueryNullsAndText;
+    procedure TestQueryTemporalValues;
+    procedure TestQueryTimestampTZNS;
 
     // Constructor Tests
     procedure TestCreateBlank;
@@ -260,8 +266,179 @@ var
   Version: string;
 begin
   Version := string(duckdb_library_version());
-  AssertTrue('Expected DuckDB v1.5.x, got: ' + Version,
-    Pos('v1.5', Version) = 1);
+  AssertEquals('Bundled DuckDB version', 'v2.0.1', Version);
+end;
+
+procedure TDuckDBDataFrameTest.TestTransactionRecovery;
+var
+  DB: TDuckDBConnection;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('CREATE TABLE items(id INTEGER)');
+    DB.BeginTransaction;
+    DB.ExecuteSQL('INSERT INTO items VALUES (1)');
+    DB.Commit;
+
+    DB.BeginTransaction;
+    DB.ExecuteSQL('INSERT INTO items VALUES (2)');
+    try
+      DB.QueryValue('SELECT * FROM missing_table');
+      Fail('Expected a missing table error');
+    except
+      on E: DuckDB.Wrapper.EDuckDBError do
+        ; // A catalog error aborts an explicit transaction in DuckDB 2.0.
+    end;
+    try
+      DB.ExecuteSQL('INSERT INTO items VALUES (3)');
+      Fail('An aborted transaction must reject writes');
+    except
+      on E: DuckDB.Wrapper.EDuckDBError do
+        ;
+    end;
+    DB.Rollback;
+    AssertEquals(1, Integer(DB.QueryValue('SELECT sum(id) FROM items')));
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestWriteToTableRollback;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('CREATE TABLE items(id INTEGER PRIMARY KEY)');
+    Frame := TDuckFrame.CreateBlank(['id'], [dctInteger]);
+    try
+      Frame.AddRow([1]);
+      Frame.AddRow([1]);
+      try
+        DB.WriteToTable(Frame, 'items');
+        Fail('Expected a duplicate primary key error');
+      except
+        on E: DuckDB.Wrapper.EDuckDBError do
+          ;
+      end;
+      AssertEquals(0, Integer(DB.QueryValue('SELECT count(*) FROM items')));
+      Frame.SetValue(1, 'id', 2);
+      DB.WriteToTable(Frame, 'items');
+      AssertEquals(2, Integer(DB.QueryValue('SELECT count(*) FROM items')));
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryNullsAndText;
+const
+  UTF8Text = 'caf'#$C3#$A9;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    Frame := DB.Query('SELECT NULL, NULL::INTEGER, ''' + UTF8Text + ''' AS txt');
+    try
+      AssertTrue(Frame.Columns[0].DataType = dctUnknown);
+      AssertTrue(Frame.Columns[1].DataType = dctInteger);
+      AssertTrue(VarIsNull(Frame.Values[0, 0]));
+      AssertTrue(VarIsNull(Frame.Values[0, 1]));
+      AssertEquals(UTF8Text, string(Frame.Values[0, 2]));
+    finally
+      Frame.Free;
+    end;
+    Frame := DB.Query('SELECT 1 AS id WHERE false');
+    try
+      AssertEquals(0, Frame.RowCount);
+      AssertEquals('id', Frame.Columns[0].Name);
+      AssertTrue(Frame.Columns[0].DataType = dctInteger);
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryTemporalValues;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    Frame := DB.Query('SELECT DATE ''2024-02-29'', TIME ''09:10:11.123'', ' +
+      'TIMESTAMP ''2024-02-29 09:10:11.123''');
+    try
+      AssertTrue(Frame.Columns[0].DataType = dctDate);
+      AssertTrue(Frame.Columns[1].DataType = dctTime);
+      AssertTrue(Frame.Columns[2].DataType = dctTimestamp);
+      AssertEquals(EncodeDate(2024, 2, 29), Double(Frame.Values[0, 0]), 1E-9);
+      AssertEquals(EncodeTime(9, 10, 11, 123), Double(Frame.Values[0, 1]), 1E-9);
+      AssertEquals(EncodeDateTime(2024, 2, 29, 9, 10, 11, 123),
+        Double(Frame.Values[0, 2]), 1E-9);
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryTimestampTZNS;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('SET TimeZone = ''UTC''');
+    Frame := DB.Query('SELECT i, CASE WHEN i > 0 THEN TIMESTAMPTZ_NS ' +
+      '''2025-01-01 00:00:00.123456789+00'' END AS ts, ''sample'' AS label, ' +
+      'TIMESTAMP_NS ''1969-12-31 23:59:59.999999999'', NULL, ' +
+      'DATE ''2024-02-29'', ''longer than inline storage'' ' +
+      'FROM range(4100) t(i) ORDER BY i');
+    try
+      AssertEquals(4100, Frame.RowCount);
+      AssertTrue(VarIsNull(Frame.Values[0, 1]));
+      AssertEquals(4099, Integer(Frame.Values[4099, 0]));
+      AssertEquals('sample', string(Frame.Values[4099, 2]));
+      AssertEquals('2025-01-01 00:00:00.123456789+00', string(Frame.Values[4099, 1]));
+      AssertTrue(Frame.Columns[1].DataType = dctString);
+      AssertEquals('1969-12-31 23:59:59.999999999', string(Frame.Values[0, 3]));
+      AssertTrue(VarIsNull(Frame.Values[0, 4]));
+      AssertEquals(EncodeDate(2024, 2, 29), Double(Frame.Values[0, 5]), 1E-9);
+      AssertEquals('longer than inline storage', string(Frame.Values[0, 6]));
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestTimestampTZNSBinding;
+var
+  Stamp: duckdb_timestamp_ns;
+  Value: duckdb_value;
+begin
+  AssertEquals(42, Ord(DUCKDB_TYPE_TIMESTAMP_TZ_NS));
+  AssertEquals(43, Ord(DUCKDB_ERROR_DATA_CORRUPTION));
+  AssertEquals(44, Ord(DUCKDB_ERROR_RESOURCE_IN_USE));
+  Stamp.nanos := 1735689600123456789;
+  Value := duckdb_create_timestamp_tz_ns(Stamp);
+  try
+    AssertTrue(Assigned(Value));
+    AssertEquals(Stamp.nanos, duckdb_get_timestamp_tz_ns(Value).nanos);
+  finally
+    duckdb_destroy_value(@Value);
+  end;
 end;
 
 { Constructor Tests }
@@ -291,7 +468,7 @@ begin
       );
     Fail('Should raise exception for mismatched arrays');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 end;
@@ -421,8 +598,11 @@ end;
 procedure TDuckDBDataFrameTest.TestCreateFromDuckDB;
 var
   Frame: TDuckFrame;
+  OriginalMask: TFPUExceptionMask;
 begin
+  OriginalMask := GetExceptionMask;
   CreateSampleDatabase;  // Create the database and table first
+  AssertTrue('Query and close restore floating-point traps', OriginalMask = GetExceptionMask);
 
   Frame := TDuckFrame.CreateFromDuckDB(FDBPath, 'sample_data');
   try
@@ -751,7 +931,7 @@ begin
       Frame.ValuesByName[0, 'NonExistentColumn'];
       Fail('Should raise exception for invalid column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should contain column name in error',
           Pos('NonExistentColumn', E.Message) > 0);
     end;
@@ -760,7 +940,7 @@ begin
       Frame.Values[0, Frame.ColumnCount];
       Fail('Should raise exception for invalid column index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -778,7 +958,7 @@ begin
       Frame.Values[Frame.RowCount, 0];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should contain row index in error',
           Pos('row index', LowerCase(E.Message)) > 0);
     end;
@@ -787,7 +967,7 @@ begin
       Frame.Values[-1, 0];
       Fail('Should raise exception for negative row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -918,7 +1098,7 @@ begin
       Frame.AddColumn('NewColumn', dctString);
       Fail('Should raise exception for duplicate column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -949,7 +1129,7 @@ begin
       Frame.AddRow(NewRow);
       Fail('Should raise exception for wrong number of values');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -991,7 +1171,7 @@ begin
       Column := Frame.GetColumnByName('NonExistentColumn');
       Fail('Should raise exception for non-existent column');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1112,7 +1292,7 @@ begin
       Value := Frame.ValuesByName[-1, 'Name'];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
@@ -1121,7 +1301,7 @@ begin
       Value := Frame.ValuesByName[0, 'NonExistentColumn'];
       Fail('Should raise exception for invalid column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1158,7 +1338,7 @@ begin
       Value := Frame.Values[-1, 0];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
@@ -1167,7 +1347,7 @@ begin
       Value := Frame.Values[0, Frame.ColumnCount];
       Fail('Should raise exception for invalid column index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1224,7 +1404,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV('nonexistent.csv', True);
     Fail('Should raise exception for non-existent file');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1233,7 +1413,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV('', True);
     Fail('Should raise exception for empty file path');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1242,7 +1422,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV(FTempDir, True);
     Fail('Should raise exception when path is a directory');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1253,15 +1433,15 @@ begin
       Frame.SaveToCSV('');
       Fail('Should raise exception for empty save path');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
     try
-      Frame.SaveToCSV('/invalid/path/file.csv');
+      Frame.SaveToCSV(FTempDir + 'missing' + PathDelim + 'file.csv');
       Fail('Should raise exception for invalid save path');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1421,7 +1601,7 @@ begin
     Frame := TDuckFrame.CreateFromParquet('nonexistent.parquet');
     Fail('Should raise exception for non-existent file');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1431,7 +1611,7 @@ begin
     Frame := TDuckFrame.CreateFromParquet(EmptyFiles);
     Fail('Should raise exception for empty file list');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 end;
@@ -1679,7 +1859,7 @@ begin
       Frame.Quantile('Name', Quantiles);  // Name is a string column
       Fail('Should raise exception for non-numeric column');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention non-numeric column', 
           Pos('not numeric', E.Message) > 0);
     end;
@@ -1702,7 +1882,7 @@ begin
       Frame.Quantile('B', Quantiles);
       Fail('Should raise exception for invalid quantile value');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention invalid quantile', 
           Pos('between 0 and 1', E.Message) > 0);
     end;
@@ -1768,7 +1948,7 @@ begin
       Frame1.Join(Frame2);
       Fail('Should raise exception when no common columns exist');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention no common columns', 
           Pos('No common columns', E.Message) > 0);
     end;

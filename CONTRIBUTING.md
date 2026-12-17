@@ -7,7 +7,7 @@ Thank you for your interest in contributing to the DuckDB FreePascal wrapper! Th
 ### Prerequisites
 - FreePascal 3.2.2 or later
 - Lazarus 4.0+ (developed and tested with 4.8)
-- DuckDB DLL v1.5.5 or later
+- DuckDB 2.0.1 (bundled for Windows x64)
 - Git for version control
 
 ### Setting Up Development Environment
@@ -20,7 +20,7 @@ Thank you for your interest in contributing to the DuckDB FreePascal wrapper! Th
 
 2. **Install Dependencies**
    - Ensure FreePascal and Lazarus are installed
-   - Download DuckDB DLL and place it in your system PATH or project directory
+   - Run `pwsh -File scripts/verify-duckdb.ps1` on Windows x64 to check the bundled DLLs and C bindings
 
 3. **Open in Lazarus**
    - Open the test project in `tests/` directory
@@ -64,7 +64,7 @@ src/
 ├── DuckDB.Wrapper.pas           # Core DuckDB connection wrapper
 ├── DuckDB.DataFrame.pas         # DataFrame implementation
 ├── DuckDB.SampleData.pas        # Sample datasets
-└── libduckdb.pas                # DuckDB C API bindings (generated)
+└── libduckdb.pas                # C API bindings with FPC floating-point guards
 
 tests/
 ├── DuckDB.FP.Tests.lpr          # Test runner program
@@ -84,7 +84,8 @@ examples/
 └── ...
 
 scripts/
-└── build-examples.ps1           # Builds all examples into example-bin/
+├── build-examples.ps1           # Builds all examples into example-bin/
+└── verify-duckdb.ps1            # Checks DLL hashes and exported functions
 
 package/lazarus/
 └── duckdb_fp.lpk                # Lazarus package
@@ -115,12 +116,12 @@ pwsh -File scripts/build-examples.ps1
 ### Continuous Integration
 
 GitHub Actions (`.github/workflows/ci.yml`) builds the Lazarus package and test
-suite, runs the tests, and compiles all examples on every push to `main` and on
+suite, runs the tests, and runs all examples on every push to `main` and on
 every pull request. Please make sure the workflow is green before merging.
 
 ### Compatibility
 - Maintain compatibility with FreePascal 3.2.2+
-- Support DuckDB 1.5.5+
+- Keep the header, Pascal declarations and bundled DuckDB 2.0.1 DLLs in sync
 - Consider cross-platform compatibility (Windows, Linux, macOS)
 
 ## 📝 Pull Request Process

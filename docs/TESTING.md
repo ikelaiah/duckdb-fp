@@ -14,13 +14,44 @@ This document describes how to run and maintain the test suite for the DuckDB fo
 
 - Lazarus 4.0 or higher (developed and tested with 4.8)
 - FPC (Free Pascal Compiler) version 3.2.2 or higher, which includes `fpcunit` package. 
-- DuckDB DLL v1.5.5 or later (bundled in `tests/`)
+- DuckDB DLL v2.0.1 (bundled in `tests/` for Windows x64)
 
 ## Continuous Integration
 
 The test suite runs automatically in GitHub Actions on every push to `main` and
 on every pull request — see `.github/workflows/ci.yml`. The workflow builds the
-Lazarus package, builds and runs the tests, and compiles all examples.
+Lazarus package, builds and runs the tests, and runs all examples on
+Windows with Lazarus 4.0 and the stable release.
+
+### Windows x64 verification
+
+Run from the repository root in PowerShell 7. Use a fresh output directory so
+previous sample databases and generated CSVs remain untouched.
+
+```powershell
+.\scripts\verify-duckdb.ps1
+lazbuild -B package/lazarus/duckdb_fp.lpk
+lazbuild -B tests/DuckDB.FP.Tests.lpi
+.\tests\DuckDB.FP.Tests.exe -a --format=plain
+.\scripts\build-examples.ps1 -OutputDir .\example-bin\verification
+```
+
+The verification script checks SHA-256 for the library in `dll/`, the test copy
+and each example copy. It compares all 548 declarations in `duckdb.h` with the
+external names in `libduckdb.pas` and resolves each export against the DLL.
+The library comes from the [2.0.1 Windows AMD64 shared-library archive](https://github.com/duckdb/duckdb/releases/expanded_assets/v2.0.1).
+The archive SHA-256 is `d51f23831423b82418ee1d5bae324484f9fbe4a2c2424fa5b6be3392453c62ce`.
+The script contains the separate digest of the extracted DLL.
+
+Run the 13 programs from the output directory, pressing Enter when prompted.
+Inspect their output for caught errors even if the process succeeds. Both
+`Demo01` and `Demo02` should print `v2.0.1`.
+
+For cross-version testing use separate executables and matching libraries.
+Create a table with nullable rows using 1.5.5, close it and copy the file.
+Check `IS NULL` filters and append a row using 2.0.1, then reopen the copy
+with 1.5.5. Also check a new default 2.0.1 database and one created with
+`STORAGE_VERSION 'v1.5.5'`. Only the default new file should fail on 1.5.5.
 
 ## Compilation
 
@@ -70,7 +101,7 @@ The test runner will output:
 
 ### Main Test Runner
 
-- `tests/DuckDB.FP.Tests.pas`: Main test suite
+- `tests/DuckDB.FP.Tests.lpr` runs the registered FPCUnit tests.
 
 ### Test Suites
 
@@ -198,17 +229,15 @@ end.
 ### Summary
 
 ```
-Number of run tests: 59
-Number of errors:    13
+Number of run tests: 65
+Number of errors:    0
 Number of failures:  0
 ```
 
-### Expected Errors
-
-All 13 errors are intentional exception tests (test methods with the
-`_ShouldThrowException` suffix). See
-[TEST_RESULTS_EXPLANATION.md](TEST_RESULTS_EXPLANATION.md) for details.
+CI requires exit code zero and the complete summary above. When adding tests,
+update the expected total in `.github/workflows/ci.yml`. The [results guide](TEST_RESULTS_EXPLANATION.md)
+explains how to check exceptions.
 
 ---
 
-Last updated: 2026-09-21
+Last updated: 2026-12-18

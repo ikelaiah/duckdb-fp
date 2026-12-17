@@ -1139,6 +1139,10 @@ When combining DataFrames with different column types:
 
 #### LoadFromResult
 
+Pass a fresh result and destroy it after loading. An untyped SQL `NULL` maps to `dctUnknown` with a null value. Use `NULL::INTEGER` or another explicit cast to retain a specific column type. Dates, times and ordinary timestamps use native fields, independent of the system date format.
+
+`TIMESTAMP_NS` and `TIMESTAMPTZ_NS` map to `dctString` to preserve nanoseconds. DuckDB formats the latter in UTC. A result containing either type uses chunk access throughout. This supports ordinary numeric, Boolean, string, blob, date, time, timestamp and interval columns. Cast other types such as `DECIMAL`, `HUGEINT` and nested values to `VARCHAR` in the query, or cast the nanosecond timestamp itself to `VARCHAR` to use the standard reader.
+
 > [!NOTE]
 > This method is useful when working with DuckDB's C API.
 > 
@@ -1280,6 +1284,7 @@ end.
 procedure SaveToCSV(const FileName: string);
 ```
 Saves the DataFrame to a CSV file following RFC 4180 specifications.
+An empty filename or a file that cannot be opened raises `DuckDB.DataFrame.EDuckDBError`.
 
 Features:
 - Full RFC 4180 compliance

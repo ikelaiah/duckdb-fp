@@ -5,14 +5,15 @@ program ReadCSVToDuckFrame;
 uses
   SysUtils,
   DuckDB.Wrapper,
-  DuckDB.DataFrame;
+  DuckDB.DataFrame,
+  DuckDB.SampleData;
 
 var
   DF: TDuckFrame;
   FilePath: string;
 
 begin
-  FilePath := 'RandomData.csv';
+  FilePath := TDuckDBSampleData.GetSampleDataPath + PathDelim + 'mtcars.csv';
   DF := TDuckDBConnection.ReadCSV(FilePath);
   try
     // Print the DataFrame

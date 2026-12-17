@@ -5,6 +5,24 @@ All notable changes to the DuckDB Free Pascal Wrapper project will be documented
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-18
+
+### Changed
+- Bundle DuckDB 2.0.1 LTS for Windows x64 and the matching C header. Rebuild applications and replace their local DLLs together.
+- Cover all 548 functions in `duckdb.h`. Add the nanosecond timestamp with time zone constructor, getter and type, plus the data corruption and resource in use error codes.
+- Preserve `TIMESTAMP_NS` and `TIMESTAMPTZ_NS` as strings in DataFrames. See [LoadFromResult](docs/DuckDB.DataFrame.md#loadfromresult) for mixed-type queries.
+- Check library hashes, declarations and exports in CI. Require the full FPCUnit suite to exit successfully with zero errors or failures. Run the example binaries on a copy of the build output.
+
+### Fixed
+- Restore the caller's floating-point exception mask after queries and database close. This prevents invalid-operation exceptions during Parquet operations and database checkpoints.
+- Read dates, times and timestamps without depending on the operating system's date format. Release query results on error paths.
+- Reject empty CSV output names and report open failures as DataFrame exceptions. Correct the exception classes caught in the negative tests.
+- Use the tracked Iris and Motor Trend datasets in the two CSV demos so they work from a clean checkout.
+
+### Migration
+- New databases use the 2.0 storage format by default. Existing 1.x files retain their storage version. For mixed clients, see [the upgrade notes](README.md#upgrading-from-duckdb-1x).
+- Roll back explicit transactions after any SQL error. Cast untyped `NULL` values when a specific column type is required.
+
 ## [1.5.5.1] - 2026-09-21
 
 ### 📚 Documentation, CI, and Tooling
