@@ -27,6 +27,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Verify DuckDB libraries and bindings
+        shell: pwsh
+        run: .\scripts\verify-duckdb.ps1
+
       - name: Install Lazarus and FPC
         uses: gcarreno/setup-lazarus@3ee9d77e0c771b37c1069f218cb68bd5ce7c30fe # v3.4.1
         with:
@@ -51,8 +55,8 @@ jobs:
           $runnerExit = $LASTEXITCODE
           $output
 
-          if ($output -notmatch '(?m)^Number of run tests:\s+59\s*$') {
-            throw 'Could not find the expected "Number of run tests: 59" summary.'
+          if ($output -notmatch '(?m)^Number of run tests:\s+60\s*$') {
+            throw 'Expected all 60 tests to run.'
           }
           if ($output -notmatch '(?m)^Number of failures:\s+0\s*$') {
             throw 'Test failures detected.'

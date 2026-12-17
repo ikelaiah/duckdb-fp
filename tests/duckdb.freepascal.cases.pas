@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testutils, testregistry, DuckDB.DataFrame,
-  Variants, DuckDB.Wrapper, DateUtils, libduckdb;
+  Variants, DuckDB.Wrapper, DateUtils, Math, libduckdb;
 
 type
   { TDuckDBDataFrameTest }
@@ -33,6 +33,7 @@ type
   published
     // Library Tests
     procedure TestDuckDBLibraryVersion;
+    procedure TestTimestampTZNSBinding;
 
     // Constructor Tests
     procedure TestCreateBlank;
@@ -260,8 +261,25 @@ var
   Version: string;
 begin
   Version := string(duckdb_library_version());
-  AssertTrue('Expected DuckDB v1.5.x, got: ' + Version,
-    Pos('v1.5', Version) = 1);
+  AssertEquals('Bundled DuckDB version', 'v2.0.1', Version);
+end;
+
+procedure TDuckDBDataFrameTest.TestTimestampTZNSBinding;
+var
+  Stamp: duckdb_timestamp_ns;
+  Value: duckdb_value;
+begin
+  AssertEquals(42, Ord(DUCKDB_TYPE_TIMESTAMP_TZ_NS));
+  AssertEquals(43, Ord(DUCKDB_ERROR_DATA_CORRUPTION));
+  AssertEquals(44, Ord(DUCKDB_ERROR_RESOURCE_IN_USE));
+  Stamp.nanos := 1735689600123456789;
+  Value := duckdb_create_timestamp_tz_ns(Stamp);
+  try
+    AssertTrue(Assigned(Value));
+    AssertEquals(Stamp.nanos, duckdb_get_timestamp_tz_ns(Value).nanos);
+  finally
+    duckdb_destroy_value(@Value);
+  end;
 end;
 
 { Constructor Tests }
@@ -421,8 +439,11 @@ end;
 procedure TDuckDBDataFrameTest.TestCreateFromDuckDB;
 var
   Frame: TDuckFrame;
+  OriginalMask: TFPUExceptionMask;
 begin
+  OriginalMask := GetExceptionMask;
   CreateSampleDatabase;  // Create the database and table first
+  AssertTrue('Query and close restore floating-point traps', OriginalMask = GetExceptionMask);
 
   Frame := TDuckFrame.CreateFromDuckDB(FDBPath, 'sample_data');
   try
