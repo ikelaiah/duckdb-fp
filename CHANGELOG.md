@@ -5,7 +5,7 @@ All notable changes to the DuckDB Free Pascal Wrapper project will be documented
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.1] - Unreleased
+## [2.0.1] - 2026-12-18
 
 ### Changed
 - Bundle DuckDB 2.0.1 LTS for Windows x64 and the matching C header. Rebuild applications and replace their local DLLs together.

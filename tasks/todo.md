@@ -17,7 +17,7 @@ The extracted DLL matched all 548 imports. C and Pascal probes agreed on the siz
 
 The 1.5.5 fixture returned IDs 1 and 3 under the nullable filter in both engines. After inserting ID 4 with 2.0.1, 1.5.5 read IDs 1, 3 and 4. Both engines opened a new file created with explicit 1.5.5 compatibility. The old engine rejected a new default file, reporting version 999 in its diagnostic. Check for incompatibility without depending on the numeric message.
 
-The workflow's PowerShell test and example steps passed locally. The hosted matrix and uploaded artifacts remain unverified.
+The [hosted Windows matrix](https://github.com/ikelaiah/duckdb-fp/actions/runs/50134994372) passed on Lazarus 4.0 and stable (4.4) with FPC 3.2.2. Both jobs ran 65 tests with zero errors or failures and ran all 13 examples. Each downloaded artifact contained the expected 13 programs, seven sample files and the verified DuckDB DLL.
 
 ## 1. Establish a reliable 1.5.5 baseline
 
@@ -87,7 +87,7 @@ Small scope. Depends on 1 and 4. Use disposable database copies and separate pro
 Small scope. Depends on 5–7. Review `scripts/build-examples.ps1` and `.github/workflows/ci.yml`.
 
 - [x] Repeat the build commands on a clean local export.
-- [ ] Verify both hosted Windows jobs with Lazarus 4.0 and stable, including the test summary, exit status and uploaded example contents.
+- [x] Verify both hosted Windows jobs with Lazarus 4.0 and stable, including the test summary, exit status and uploaded example contents.
 - [x] Run all 13 examples from a disposable copy of `example-bin/`. Supply input for `ReadLn`, set timeouts and inspect output for caught errors. Check the staged DLL hash and the version printed by `Demo01` and `Demo02`.
 
 ## 9. Prepare release metadata and user guidance
@@ -98,4 +98,4 @@ Depends on 8. Split the edits into two small documentation batches.
 - [x] Update `docs/TESTING.md`, `docs/TEST_RESULTS_EXPLANATION.md` and `docs/DuckDB.Wrapper.md` with reproducible checks, real test totals, transaction recovery and any observed compatibility changes.
 - [x] Rebuild the package, check current instructions for stale 1.5.5 or expected-error claims, preserve historical changelog entries and run `git diff --check`.
 
-**Final checkpoint** — [ ] Review the release diff and evidence against the [completion criteria](plan.md#completion-criteria). Keep the prior package, runtime and test fixture available for rollback.
+**Final checkpoint** — [x] Review the release diff and evidence against the [completion criteria](plan.md#completion-criteria). Keep the prior package, runtime and test fixture available for rollback.
