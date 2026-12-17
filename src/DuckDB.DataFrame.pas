@@ -935,9 +935,18 @@ var
   end;
 
 begin
+  // An empty filename would redirect Pascal text output to stdout.
+  if FileName = '' then
+    raise EDuckDBError.Create('CSV file name cannot be empty');
   AssignFile(F, FileName);
   try
     Rewrite(F);
+  except
+    on E: EInOutError do
+      raise EDuckDBError.CreateFmt('Cannot open CSV file "%s": %s', [FileName, E.Message]);
+  end;
+
+  try
     
     // Write header (RFC 4180 rule 3)
     for Col := 0 to Length(FColumns) - 1 do

@@ -291,7 +291,7 @@ begin
       );
     Fail('Should raise exception for mismatched arrays');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 end;
@@ -751,7 +751,7 @@ begin
       Frame.ValuesByName[0, 'NonExistentColumn'];
       Fail('Should raise exception for invalid column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should contain column name in error',
           Pos('NonExistentColumn', E.Message) > 0);
     end;
@@ -760,7 +760,7 @@ begin
       Frame.Values[0, Frame.ColumnCount];
       Fail('Should raise exception for invalid column index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -778,7 +778,7 @@ begin
       Frame.Values[Frame.RowCount, 0];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should contain row index in error',
           Pos('row index', LowerCase(E.Message)) > 0);
     end;
@@ -787,7 +787,7 @@ begin
       Frame.Values[-1, 0];
       Fail('Should raise exception for negative row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -918,7 +918,7 @@ begin
       Frame.AddColumn('NewColumn', dctString);
       Fail('Should raise exception for duplicate column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -949,7 +949,7 @@ begin
       Frame.AddRow(NewRow);
       Fail('Should raise exception for wrong number of values');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -991,7 +991,7 @@ begin
       Column := Frame.GetColumnByName('NonExistentColumn');
       Fail('Should raise exception for non-existent column');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1112,7 +1112,7 @@ begin
       Value := Frame.ValuesByName[-1, 'Name'];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
@@ -1121,7 +1121,7 @@ begin
       Value := Frame.ValuesByName[0, 'NonExistentColumn'];
       Fail('Should raise exception for invalid column name');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1158,7 +1158,7 @@ begin
       Value := Frame.Values[-1, 0];
       Fail('Should raise exception for invalid row index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
@@ -1167,7 +1167,7 @@ begin
       Value := Frame.Values[0, Frame.ColumnCount];
       Fail('Should raise exception for invalid column index');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1224,7 +1224,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV('nonexistent.csv', True);
     Fail('Should raise exception for non-existent file');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1233,7 +1233,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV('', True);
     Fail('Should raise exception for empty file path');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1242,7 +1242,7 @@ begin
     Frame := TDuckFrame.CreateFromCSV(FTempDir, True);
     Fail('Should raise exception when path is a directory');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1253,15 +1253,15 @@ begin
       Frame.SaveToCSV('');
       Fail('Should raise exception for empty save path');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
 
     try
-      Frame.SaveToCSV('/invalid/path/file.csv');
+      Frame.SaveToCSV(FTempDir + 'missing' + PathDelim + 'file.csv');
       Fail('Should raise exception for invalid save path');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         ; // Expected exception
     end;
   finally
@@ -1421,7 +1421,7 @@ begin
     Frame := TDuckFrame.CreateFromParquet('nonexistent.parquet');
     Fail('Should raise exception for non-existent file');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 
@@ -1431,7 +1431,7 @@ begin
     Frame := TDuckFrame.CreateFromParquet(EmptyFiles);
     Fail('Should raise exception for empty file list');
   except
-    on E: EDuckDBError do
+    on E: DuckDB.DataFrame.EDuckDBError do
       ; // Expected exception
   end;
 end;
@@ -1679,7 +1679,7 @@ begin
       Frame.Quantile('Name', Quantiles);  // Name is a string column
       Fail('Should raise exception for non-numeric column');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention non-numeric column', 
           Pos('not numeric', E.Message) > 0);
     end;
@@ -1702,7 +1702,7 @@ begin
       Frame.Quantile('B', Quantiles);
       Fail('Should raise exception for invalid quantile value');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention invalid quantile', 
           Pos('between 0 and 1', E.Message) > 0);
     end;
@@ -1768,7 +1768,7 @@ begin
       Frame1.Join(Frame2);
       Fail('Should raise exception when no common columns exist');
     except
-      on E: EDuckDBError do
+      on E: DuckDB.DataFrame.EDuckDBError do
         AssertTrue('Should mention no common columns', 
           Pos('No common columns', E.Message) > 0);
     end;

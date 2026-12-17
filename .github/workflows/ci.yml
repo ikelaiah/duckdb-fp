@@ -48,6 +48,7 @@ jobs:
         shell: pwsh
         run: |
           $output = & .\tests\DuckDB.FP.Tests.exe -a --format=plain 2>&1 | Out-String
+          $runnerExit = $LASTEXITCODE
           $output
 
           if ($output -notmatch '(?m)^Number of run tests:\s+59\s*$') {
@@ -56,12 +57,12 @@ jobs:
           if ($output -notmatch '(?m)^Number of failures:\s+0\s*$') {
             throw 'Test failures detected.'
           }
-          if ($output -notmatch '(?m)^Number of errors:\s+13\s*$') {
-            throw 'Expected 13 intentional exception tests.'
+          if ($output -notmatch '(?m)^Number of errors:\s+0\s*$') {
+            throw 'Test errors detected.'
           }
-
-          Write-Host 'All tests passed (59 run, 13 expected exceptions, 0 failures).'
-          exit 0
+          if ($runnerExit -ne 0) {
+            throw "Test runner exited with code $runnerExit."
+          }
 
       - name: Build all examples
         shell: pwsh
