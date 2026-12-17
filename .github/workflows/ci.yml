@@ -72,6 +72,28 @@ jobs:
         shell: pwsh
         run: .\scripts\build-examples.ps1 -Clean
 
+      - name: Run examples from a copy of the artifact
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'duckdb-fp-examples'
+          Copy-Item example-bin $dir -Recurse
+          Set-Location $dir
+          $programs = @(Get-ChildItem -Filter '*.exe' -File)
+          if ($programs.Count -ne 13) { throw 'Expected 13 example executables.' }
+          foreach ($program in $programs) {
+            Write-Host "Running $($program.Name)"
+            $output = '' | & $program.FullName 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or !$output.Trim() -or
+                $output -match '(?im)^(?:.*\berror\b|E\w+:|An unhandled exception)') {
+              throw "$($program.Name) failed: $output"
+            }
+            if ($program.BaseName -in 'Demo01','Demo02' -and
+                $output -notmatch '(?m)^DuckDB Version: v2\.0\.1\s*$') {
+              throw "Unexpected library version in $($program.Name)"
+            }
+          }
+
       - name: Upload example binaries
         uses: actions/upload-artifact@v7
         with:

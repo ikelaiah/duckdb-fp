@@ -3,15 +3,15 @@ program DuckFrameFromCSV;
 {$mode objfpc}{$H+}{$J-}
 
 uses
-  SysUtils, DuckDB.DataFrame;
+  SysUtils, DuckDB.DataFrame, DuckDB.SampleData;
 
 var
-  DF: TDuckFrame;
+  DF, Counts: TDuckFrame;
 
 begin
   try
     // Basic usage - default settings (has headers, comma delimiter)
-    DF := TDuckFrame.CreateFromCSV('data.csv');
+    DF := TDuckFrame.CreateFromCSV(TDuckDBSampleData.GetSampleDataPath + PathDelim + 'iris.csv');
     try
       WriteLn('Successfully loaded CSV file');
       WriteLn;
@@ -22,7 +22,12 @@ begin
       DF.Describe; // Show summary statistics
       WriteLn;
 
-      DF.UniqueCounts('country').Print; // Show unique counts of country
+      Counts := DF.UniqueCounts('species');
+      try
+        Counts.Print;
+      finally
+        Counts.Free;
+      end;
       WriteLn;
 
       DF.Info;   // Show structure information
