@@ -179,9 +179,8 @@ begin
   Result := TDuckFrame.Create;
   try
     State := duckdb_query(FConnection, PAnsiChar(AnsiString(ASQL)), @DuckResult);
-    CheckError(State, 'Query failed: ' + ASQL);
-    
     try
+      CheckError(State, 'Query failed: ' + ASQL);
       Result.LoadFromResult(@DuckResult);
     finally
       duckdb_destroy_result(@DuckResult);

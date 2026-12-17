@@ -34,6 +34,11 @@ type
     // Library Tests
     procedure TestDuckDBLibraryVersion;
     procedure TestTimestampTZNSBinding;
+    procedure TestTransactionRecovery;
+    procedure TestWriteToTableRollback;
+    procedure TestQueryNullsAndText;
+    procedure TestQueryTemporalValues;
+    procedure TestQueryTimestampTZNS;
 
     // Constructor Tests
     procedure TestCreateBlank;
@@ -262,6 +267,160 @@ var
 begin
   Version := string(duckdb_library_version());
   AssertEquals('Bundled DuckDB version', 'v2.0.1', Version);
+end;
+
+procedure TDuckDBDataFrameTest.TestTransactionRecovery;
+var
+  DB: TDuckDBConnection;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('CREATE TABLE items(id INTEGER)');
+    DB.BeginTransaction;
+    DB.ExecuteSQL('INSERT INTO items VALUES (1)');
+    DB.Commit;
+
+    DB.BeginTransaction;
+    DB.ExecuteSQL('INSERT INTO items VALUES (2)');
+    try
+      DB.QueryValue('SELECT * FROM missing_table');
+      Fail('Expected a missing table error');
+    except
+      on E: DuckDB.Wrapper.EDuckDBError do
+        ; // A catalog error aborts an explicit transaction in DuckDB 2.0.
+    end;
+    try
+      DB.ExecuteSQL('INSERT INTO items VALUES (3)');
+      Fail('An aborted transaction must reject writes');
+    except
+      on E: DuckDB.Wrapper.EDuckDBError do
+        ;
+    end;
+    DB.Rollback;
+    AssertEquals(1, Integer(DB.QueryValue('SELECT sum(id) FROM items')));
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestWriteToTableRollback;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('CREATE TABLE items(id INTEGER PRIMARY KEY)');
+    Frame := TDuckFrame.CreateBlank(['id'], [dctInteger]);
+    try
+      Frame.AddRow([1]);
+      Frame.AddRow([1]);
+      try
+        DB.WriteToTable(Frame, 'items');
+        Fail('Expected a duplicate primary key error');
+      except
+        on E: DuckDB.Wrapper.EDuckDBError do
+          ;
+      end;
+      AssertEquals(0, Integer(DB.QueryValue('SELECT count(*) FROM items')));
+      Frame.SetValue(1, 'id', 2);
+      DB.WriteToTable(Frame, 'items');
+      AssertEquals(2, Integer(DB.QueryValue('SELECT count(*) FROM items')));
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryNullsAndText;
+const
+  UTF8Text = 'caf'#$C3#$A9;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    Frame := DB.Query('SELECT NULL, NULL::INTEGER, ''' + UTF8Text + ''' AS txt');
+    try
+      AssertTrue(Frame.Columns[0].DataType = dctUnknown);
+      AssertTrue(Frame.Columns[1].DataType = dctInteger);
+      AssertTrue(VarIsNull(Frame.Values[0, 0]));
+      AssertTrue(VarIsNull(Frame.Values[0, 1]));
+      AssertEquals(UTF8Text, string(Frame.Values[0, 2]));
+    finally
+      Frame.Free;
+    end;
+    Frame := DB.Query('SELECT 1 AS id WHERE false');
+    try
+      AssertEquals(0, Frame.RowCount);
+      AssertEquals('id', Frame.Columns[0].Name);
+      AssertTrue(Frame.Columns[0].DataType = dctInteger);
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryTemporalValues;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    Frame := DB.Query('SELECT DATE ''2024-02-29'', TIME ''09:10:11.123'', ' +
+      'TIMESTAMP ''2024-02-29 09:10:11.123''');
+    try
+      AssertTrue(Frame.Columns[0].DataType = dctDate);
+      AssertTrue(Frame.Columns[1].DataType = dctTime);
+      AssertTrue(Frame.Columns[2].DataType = dctTimestamp);
+      AssertEquals(EncodeDate(2024, 2, 29), Double(Frame.Values[0, 0]), 1E-9);
+      AssertEquals(EncodeTime(9, 10, 11, 123), Double(Frame.Values[0, 1]), 1E-9);
+      AssertEquals(EncodeDateTime(2024, 2, 29, 9, 10, 11, 123),
+        Double(Frame.Values[0, 2]), 1E-9);
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
+end;
+
+procedure TDuckDBDataFrameTest.TestQueryTimestampTZNS;
+var
+  DB: TDuckDBConnection;
+  Frame: TDuckFrame;
+begin
+  DB := TDuckDBConnection.Create('');
+  try
+    DB.ExecuteSQL('SET TimeZone = ''UTC''');
+    Frame := DB.Query('SELECT i, CASE WHEN i > 0 THEN TIMESTAMPTZ_NS ' +
+      '''2025-01-01 00:00:00.123456789+00'' END AS ts, ''sample'' AS label, ' +
+      'TIMESTAMP_NS ''1969-12-31 23:59:59.999999999'', NULL, ' +
+      'DATE ''2024-02-29'', ''longer than inline storage'' ' +
+      'FROM range(4100) t(i) ORDER BY i');
+    try
+      AssertEquals(4100, Frame.RowCount);
+      AssertTrue(VarIsNull(Frame.Values[0, 1]));
+      AssertEquals(4099, Integer(Frame.Values[4099, 0]));
+      AssertEquals('sample', string(Frame.Values[4099, 2]));
+      AssertEquals('2025-01-01 00:00:00.123456789+00', string(Frame.Values[4099, 1]));
+      AssertTrue(Frame.Columns[1].DataType = dctString);
+      AssertEquals('1969-12-31 23:59:59.999999999', string(Frame.Values[0, 3]));
+      AssertTrue(VarIsNull(Frame.Values[0, 4]));
+      AssertEquals(EncodeDate(2024, 2, 29), Double(Frame.Values[0, 5]), 1E-9);
+      AssertEquals('longer than inline storage', string(Frame.Values[0, 6]));
+    finally
+      Frame.Free;
+    end;
+  finally
+    DB.Free;
+  end;
 end;
 
 procedure TDuckDBDataFrameTest.TestTimestampTZNSBinding;

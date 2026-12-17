@@ -151,6 +151,7 @@ type
 
     { Stats: Type mapping and statistical calculations }
     function MapDuckDBType(duckdb_type: duckdb_type): TDuckDBColumnType;
+    procedure LoadNanosecondResult(AResult: pduckdb_result);
     function IsNumericColumn(const Col: TDuckDBColumn): Boolean;
 
     { Private helpers for constructors }
@@ -606,6 +607,7 @@ begin
     DUCKDB_TYPE_FLOAT: Result := dctFloat;
     DUCKDB_TYPE_DOUBLE: Result := dctDouble;
     DUCKDB_TYPE_TIMESTAMP: Result := dctTimestamp;
+    DUCKDB_TYPE_TIMESTAMP_NS, DUCKDB_TYPE_TIMESTAMP_TZ_NS: Result := dctString;
     DUCKDB_TYPE_DATE: Result := dctDate;
     DUCKDB_TYPE_TIME: Result := dctTime;
     DUCKDB_TYPE_INTERVAL: Result := dctString;
@@ -615,27 +617,162 @@ begin
   end;
 end;
 
-{ Loads data from a DuckDB result / Blank dataframe with DuckDB's datatypes }
+// Use the C date/time fields directly. Parsing DuckDB's ISO text with the
+// user's locale can otherwise turn valid values into Null.
+function FrameDate(const D: duckdb_date_struct): Variant;
+var
+  Value: TDateTime;
+begin
+  if (D.year >= 1) and (D.year <= 9999) and TryEncodeDate(D.year, D.month, D.day, Value) then
+    Result := Double(Value)
+  else
+    Result := Null;
+end;
+
+function FrameTime(const T: duckdb_time_struct): Double;
+begin
+  Result := (T.hour * 3600 + T.min * 60 + T.sec + Double(T.micros) / 1000000) / 86400;
+end;
+
+function FrameTimestamp(const Stamp: duckdb_timestamp): Variant;
+var
+  Parts: duckdb_timestamp_struct;
+begin
+  if not duckdb_is_finite_timestamp(Stamp) then
+    Exit(Null);
+  Parts := duckdb_from_timestamp(Stamp);
+  Result := FrameDate(Parts.date);
+  if not VarIsNull(Result) then
+    Result := Double(ComposeDateTime(Double(Result), FrameTime(Parts.time)));
+end;
+
+function ScalarText(Value: duckdb_value): string;
+var
+  Text: PUTF8Char;
+begin
+  if Value = nil then
+    raise EDuckDBError.Create('Cannot construct DuckDB value');
+  try
+    Text := duckdb_get_varchar(Value);
+    if Text = nil then
+      raise EDuckDBError.Create('Cannot format DuckDB value');
+    try
+      Result := string(AnsiString(Text));
+    finally
+      duckdb_free(Text);
+    end;
+  finally
+    duckdb_destroy_value(@Value);
+  end;
+end;
+
+{$push}{$pointermath on}
+function VectorValue(Kind: duckdb_type; Data: Pointer; Row: Integer): Variant;
+var
+  Text: AnsiString;
+  Item: Pduckdb_string_t;
+begin
+  case Kind of
+    DUCKDB_TYPE_BOOLEAN: Result := PBoolean(Data)[Row];
+    DUCKDB_TYPE_TINYINT: Result := PShortInt(Data)[Row];
+    DUCKDB_TYPE_SMALLINT: Result := PSmallInt(Data)[Row];
+    DUCKDB_TYPE_INTEGER: Result := PLongInt(Data)[Row];
+    DUCKDB_TYPE_BIGINT: Result := PInt64(Data)[Row];
+    DUCKDB_TYPE_UTINYINT: Result := PByte(Data)[Row];
+    DUCKDB_TYPE_USMALLINT: Result := PWord(Data)[Row];
+    DUCKDB_TYPE_UINTEGER: Result := PCardinal(Data)[Row];
+    DUCKDB_TYPE_UBIGINT: Result := PUInt64(Data)[Row];
+    DUCKDB_TYPE_FLOAT: Result := PSingle(Data)[Row];
+    DUCKDB_TYPE_DOUBLE: Result := PDouble(Data)[Row];
+    DUCKDB_TYPE_DATE: Result := FrameDate(duckdb_from_date(Pduckdb_date(Data)[Row]));
+    DUCKDB_TYPE_TIME: Result := FrameTime(duckdb_from_time(Pduckdb_time(Data)[Row]));
+    DUCKDB_TYPE_TIMESTAMP: Result := FrameTimestamp(Pduckdb_timestamp(Data)[Row]);
+    DUCKDB_TYPE_TIMESTAMP_NS:
+      Result := ScalarText(duckdb_create_timestamp_ns(Pduckdb_timestamp_ns(Data)[Row]));
+    DUCKDB_TYPE_TIMESTAMP_TZ_NS:
+      Result := ScalarText(duckdb_create_timestamp_tz_ns(Pduckdb_timestamp_ns(Data)[Row]));
+    DUCKDB_TYPE_TIMESTAMP_TZ:
+      Result := ScalarText(duckdb_create_timestamp_tz(Pduckdb_timestamp(Data)[Row]));
+    DUCKDB_TYPE_INTERVAL:
+      Result := ScalarText(duckdb_create_interval(Pduckdb_interval(Data)[Row]));
+    DUCKDB_TYPE_VARCHAR, DUCKDB_TYPE_BLOB:
+      begin
+        Item := @Pduckdb_string_t(Data)[Row];
+        SetString(Text, PAnsiChar(duckdb_string_t_data(Item)), duckdb_string_t_length(Item^));
+        Result := Text;
+      end;
+    else
+      raise EDuckDBError.CreateFmt('Cast %s to VARCHAR when selecting it with nanosecond timestamps',
+        [GetEnumName(TypeInfo(duckdb_type), Ord(Kind))]);
+  end;
+end;
+{$pop}
+
+// The legacy result accessors truncate nanoseconds and cannot be mixed with
+// chunk access. Read the entire result in chunks only when precision requires it.
+procedure TDuckFrame.LoadNanosecondResult(AResult: pduckdb_result);
+var
+  Chunk: duckdb_data_chunk;
+  Vector: duckdb_vector;
+  Data: Pointer;
+  Validity: PUInt64;
+  Kind: duckdb_type;
+  Col, Row, Count: Integer;
+begin
+  repeat
+    Chunk := duckdb_fetch_chunk(AResult^);
+    if Chunk = nil then
+      Break;
+    try
+      Count := duckdb_data_chunk_get_size(Chunk);
+      for Col := 0 to High(FColumns) do
+      begin
+        Kind := duckdb_column_type(AResult, Col);
+        Vector := duckdb_data_chunk_get_vector(Chunk, Col);
+        Data := duckdb_vector_get_data(Vector);
+        Validity := duckdb_vector_get_validity(Vector);
+        SetLength(FColumns[Col].Data, FRowCount + Count);
+        for Row := 0 to Count - 1 do
+          if (Validity <> nil) and not duckdb_validity_row_is_valid(Validity, Row) then
+            FColumns[Col].Data[FRowCount + Row] := Null
+          else
+            FColumns[Col].Data[FRowCount + Row] := VectorValue(Kind, Data, Row);
+      end;
+      Inc(FRowCount, Count);
+    finally
+      duckdb_destroy_data_chunk(@Chunk);
+    end;
+  until False;
+end;
+
 procedure TDuckFrame.LoadFromResult(AResult: pduckdb_result);
 var
   ColCount, Row, Col: Integer;
   StrValue: PAnsiChar;
-  TempDateTime: TDateTime;  // Added for date/timestamp handling
-  TempTime: TTime;         // Added for time handling
+  Kind: duckdb_type;
+  NeedsChunks: Boolean;
 begin
   Clear;
-  
   ColCount := duckdb_column_count(AResult);
-  FRowCount := duckdb_row_count(AResult);
-  
   SetLength(FColumns, ColCount);
-  
+  NeedsChunks := False;
   for Col := 0 to ColCount - 1 do
   begin
-    // Set column metadata
+    Kind := duckdb_column_type(AResult, Col);
+    if Kind in [DUCKDB_TYPE_TIMESTAMP_NS, DUCKDB_TYPE_TIMESTAMP_TZ_NS] then
+      NeedsChunks := True;
     FColumns[Col].Name := string(AnsiString(duckdb_column_name(AResult, Col)));
-    FColumns[Col].DataType := MapDuckDBType(duckdb_column_type(AResult, Col));
-    
+    FColumns[Col].DataType := MapDuckDBType(Kind);
+  end;
+  if NeedsChunks then
+  begin
+    LoadNanosecondResult(AResult);
+    Exit;
+  end;
+
+  FRowCount := duckdb_row_count(AResult);
+  for Col := 0 to ColCount - 1 do
+  begin
     // Allocate space for data
     SetLength(FColumns[Col].Data, FRowCount);
     
@@ -664,65 +801,14 @@ begin
         dctDouble:
           FColumns[Col].Data[Row] := duckdb_value_double(AResult, Col, Row);
         dctDate:
-        { Store date portion of TDateTime, which is an integer value }
-          begin
-            StrValue := duckdb_value_varchar(AResult, Col, Row);
-            if StrValue <> nil then
-            begin
-              if TryStrToDateTime(string(AnsiString(StrValue)), TempDateTime) then
-                FColumns[Col].Data[Row] := Int(TempDateTime)  // Store just the date portion
-              else
-                FColumns[Col].Data[Row] := Null;
-              duckdb_free(StrValue);
-            end
-            else
-              FColumns[Col].Data[Row] := Null;
-          end;
+          FColumns[Col].Data[Row] := FrameDate(duckdb_from_date(duckdb_value_date(AResult, Col, Row)));
         dctTime:
-        { Store time portion of TDateTime, which is a fractional value }
-          begin
-            StrValue := duckdb_value_varchar(AResult, Col, Row);
-            if StrValue <> nil then
-            begin
-              if TryStrToTime(string(AnsiString(StrValue)), TempTime) then
-                FColumns[Col].Data[Row] := TempTime
-              else
-                FColumns[Col].Data[Row] := Null;
-              duckdb_free(StrValue);
-            end
-            else
-              FColumns[Col].Data[Row] := Null;
-          end;
+          FColumns[Col].Data[Row] := FrameTime(duckdb_from_time(duckdb_value_time(AResult, Col, Row)));
         dctTimestamp:
-        { Store full datetime value, which is a Double where the integer part
-          is the date and the fractional part is the time. }
-          begin
-            StrValue := duckdb_value_varchar(AResult, Col, Row);
-            if StrValue <> nil then
-            begin
-              if TryStrToDateTime(string(AnsiString(StrValue)), TempDateTime) then
-                FColumns[Col].Data[Row] := TempDateTime  // Store full datetime value
-              else
-                FColumns[Col].Data[Row] := Null;
-              duckdb_free(StrValue);
-            end
-            else
-              FColumns[Col].Data[Row] := Null;
-          end;    
-        dctString:
-          begin
-            StrValue := duckdb_value_varchar(AResult, Col, Row);
-            if StrValue <> nil then
-            begin
-              FColumns[Col].Data[Row] := string(AnsiString(StrValue));
-              duckdb_free(StrValue);
-            end
-            else
-              FColumns[Col].Data[Row] := Null;
-          end;
+          FColumns[Col].Data[Row] := FrameTimestamp(duckdb_value_timestamp(AResult, Col, Row));
         else
           begin
-            // Try to get as string for unhandled types
+            // Strings and fallback values are owned by the caller.
             StrValue := duckdb_value_varchar(AResult, Col, Row);
             if StrValue <> nil then
             begin
@@ -2342,10 +2428,9 @@ begin
       
     try
       Query := Format('SELECT * FROM %s', [ATableName]);
-      if duckdb_query(Conn, PAnsiChar(AnsiString(Query)), @Result) <> DuckDBSuccess then
-        raise EDuckDBError.CreateFmt('Failed to query table %s', [ATableName]);
-        
       try
+        if duckdb_query(Conn, PAnsiChar(AnsiString(Query)), @Result) <> DuckDBSuccess then
+          raise EDuckDBError.CreateFmt('Failed to query table %s', [ATableName]);
         LoadFromResult(@Result);
       finally
         duckdb_destroy_result(@Result);
@@ -2400,10 +2485,9 @@ begin
 
         // Execute query
         State := duckdb_query(Conn, PAnsiChar(AnsiString(SQLQuery)), @Result);
-        if State = DuckDBError then
-          raise EDuckDBError.Create('Failed to read CSV file');
-
         try
+          if State = DuckDBError then
+            raise EDuckDBError.Create('Failed to read CSV file');
           // Load the result into our frame
           LoadFromResult(@Result);
         finally
@@ -2581,10 +2665,9 @@ begin
 
         // Execute query
         State := duckdb_query(Conn, PAnsiChar(AnsiString(SQLQuery)), @Result);
-        if State = DuckDBError then
-          raise EDuckDBError.Create('Failed to read Parquet file');
-
         try
+          if State = DuckDBError then
+            raise EDuckDBError.Create('Failed to read Parquet file');
           LoadFromResult(@Result);
         finally
           duckdb_destroy_result(@Result);
@@ -2651,10 +2734,9 @@ begin
 
         // Execute query
         State := duckdb_query(Conn, PAnsiChar(AnsiString(SQLQuery)), @Result);
-        if State = DuckDBError then
-          raise EDuckDBError.Create('Failed to read Parquet files');
-
         try
+          if State = DuckDBError then
+            raise EDuckDBError.Create('Failed to read Parquet files');
           // Load the result into our frame
           LoadFromResult(@Result);
         finally

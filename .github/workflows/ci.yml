@@ -55,8 +55,8 @@ jobs:
           $runnerExit = $LASTEXITCODE
           $output
 
-          if ($output -notmatch '(?m)^Number of run tests:\s+60\s*$') {
-            throw 'Expected all 60 tests to run.'
+          if ($output -notmatch '(?m)^Number of run tests:\s+65\s*$') {
+            throw 'Expected all 65 tests to run.'
           }
           if ($output -notmatch '(?m)^Number of failures:\s+0\s*$') {
             throw 'Test failures detected.'
